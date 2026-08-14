@@ -961,6 +961,10 @@ _CONFIGS = [
         data=LeRobotUR5DataConfig(
             repo_id="local/ur5e_gello",
             base_config=DataConfig(prompt_from_task=True),
+            assets=AssetsConfig(
+                assets_dir="gs://openpi-assets/checkpoints/pi05_base/assets",
+                asset_id="ur5e",
+            ),
         ),
         weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
         num_train_steps=20_000,
@@ -969,6 +973,44 @@ _CONFIGS = [
             "action_dim": ur5_policy.UR5_ACTION_DIM,
             "action_horizon": ur5_policy.UR5_ACTION_HORIZON,
             "control_hz": ur5_policy.UR5_CONTROL_HZ,
+        },
+    ),
+    TrainConfig(
+        # Deployment-only config matching the locally fine-tuned all-task checkpoint.
+        name="pi05_ur5_all_5k_deploy",
+        model=pi0_config.Pi0Config(
+            pi05=True,
+            action_horizon=10,
+            action_expert_variant="gemma_300m_lora",
+        ),
+        data=LeRobotLiberoDataConfig(
+            repo_id="lerobot_20hz",
+            base_config=DataConfig(prompt_from_task=True),
+            extra_delta_transform=True,
+        ),
+        policy_metadata={
+            "action_dim": 7,
+            "action_horizon": 10,
+            "control_hz": 20,
+        },
+    ),
+    TrainConfig(
+        # Deployment-only config matching the 12-episode white-block checkpoint.
+        name="pi05_ur5_task0_2k_deploy",
+        model=pi0_config.Pi0Config(
+            pi05=True,
+            action_horizon=10,
+            action_expert_variant="gemma_300m_lora",
+        ),
+        data=LeRobotLiberoDataConfig(
+            repo_id="lerobot_20hz",
+            base_config=DataConfig(prompt_from_task=True),
+            extra_delta_transform=True,
+        ),
+        policy_metadata={
+            "action_dim": 7,
+            "action_horizon": 10,
+            "control_hz": 20,
         },
     ),
     #

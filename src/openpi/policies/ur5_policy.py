@@ -8,8 +8,8 @@ from openpi.models import model as _model
 
 
 UR5_ACTION_DIM = 7
-UR5_ACTION_HORIZON = 16
-UR5_CONTROL_HZ = 30
+UR5_ACTION_HORIZON = 50
+UR5_CONTROL_HZ = 20
 
 
 def make_ur5_example() -> dict:
