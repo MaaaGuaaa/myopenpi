@@ -34,6 +34,8 @@ class Args:
     task_suite_name: str = (
         "libero_spatial"  # Task suite. Options: libero_spatial, libero_object, libero_goal, libero_10, libero_90
     )
+    task_start_id: int = 0  # First task ID to evaluate
+    task_count: int | None = None  # Number of tasks to evaluate; None evaluates the rest of the suite
     num_steps_wait: int = 10  # Number of steps to wait for objects to stabilize i n sim
     num_trials_per_task: int = 50  # Number of rollouts per task
 
@@ -41,6 +43,8 @@ class Args:
     # Utils
     #################################################################################################################
     video_out_path: str = "data/libero/videos"  # Path to save videos
+    save_first_task_video_only: bool = False  # Save video only for the first selected task
+    save_videos: bool = True  # Save rollout videos
 
     seed: int = 7  # Random Seed (for reproducibility)
 
@@ -53,9 +57,12 @@ def eval_libero(args: Args) -> None:
     benchmark_dict = benchmark.get_benchmark_dict()
     task_suite = benchmark_dict[args.task_suite_name]()
     num_tasks_in_suite = task_suite.n_tasks
+    task_ids = _select_task_ids(num_tasks_in_suite, args.task_start_id, args.task_count)
     logging.info(f"Task suite: {args.task_suite_name}")
+    logging.info(f"Task IDs: {list(task_ids)}")
 
-    pathlib.Path(args.video_out_path).mkdir(parents=True, exist_ok=True)
+    if args.save_videos:
+        pathlib.Path(args.video_out_path).mkdir(parents=True, exist_ok=True)
 
     if args.task_suite_name == "libero_spatial":
         max_steps = 220  # longest training demo has 193 steps
@@ -70,11 +77,16 @@ def eval_libero(args: Args) -> None:
     else:
         raise ValueError(f"Unknown task suite: {args.task_suite_name}")
 
-    client = _websocket_client_policy.WebsocketClientPolicy(args.host, args.port)
+    # The sync websocket keepalive thread can invalidate robosuite's EGL context
+    # during long rollouts. The request/response loop still detects disconnects.
+    client = _websocket_client_policy.WebsocketClientPolicy(args.host, args.port, ping_interval=None)
 
     # Start evaluation
     total_episodes, total_successes = 0, 0
-    for task_id in tqdm.tqdm(range(num_tasks_in_suite)):
+    for task_id in tqdm.tqdm(task_ids):
+        save_video = args.save_videos and (
+            not args.save_first_task_video_only or task_id == args.task_start_id
+        )
         # Get task
         task = task_suite.get_task(task_id)
 
@@ -122,7 +134,8 @@ def eval_libero(args: Args) -> None:
                     )
 
                     # Save preprocessed image for replay video
-                    replay_images.append(img)
+                    if save_video:
+                        replay_images.append(img)
 
                     if not action_plan:
                         # Finished executing previous action chunk -- compute new chunk
@@ -165,13 +178,14 @@ def eval_libero(args: Args) -> None:
             total_episodes += 1
 
             # Save a replay video of the episode
-            suffix = "success" if done else "failure"
-            task_segment = task_description.replace(" ", "_")
-            imageio.mimwrite(
-                pathlib.Path(args.video_out_path) / f"rollout_{task_segment}_{suffix}.mp4",
-                [np.asarray(x) for x in replay_images],
-                fps=10,
-            )
+            if save_video:
+                suffix = "success" if done else "failure"
+                task_segment = task_description.replace(" ", "_")
+                imageio.mimwrite(
+                    pathlib.Path(args.video_out_path) / f"rollout_{task_segment}_{suffix}.mp4",
+                    [np.asarray(x) for x in replay_images],
+                    fps=10,
+                )
 
             # Log current results
             logging.info(f"Success: {done}")
@@ -184,6 +198,18 @@ def eval_libero(args: Args) -> None:
 
     logging.info(f"Total success rate: {float(total_successes) / float(total_episodes)}")
     logging.info(f"Total episodes: {total_episodes}")
+
+
+def _select_task_ids(num_tasks: int, start_id: int, count: int | None) -> range:
+    if start_id < 0 or start_id >= num_tasks:
+        raise ValueError(f"task_start_id must be between 0 and {num_tasks - 1}, got {start_id}")
+    if count is not None and count <= 0:
+        raise ValueError(f"task_count must be positive, got {count}")
+
+    end_id = num_tasks if count is None else start_id + count
+    if end_id > num_tasks:
+        raise ValueError(f"Requested tasks [{start_id}, {end_id}) exceed suite size {num_tasks}")
+    return range(start_id, end_id)
 
 
 def _get_libero_env(task, resolution, seed):

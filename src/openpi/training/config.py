@@ -22,6 +22,7 @@ import openpi.policies.droid_policy as droid_policy
 import openpi.policies.libero_policy as libero_policy
 import openpi.policies.ur5_policy as ur5_policy
 import openpi.shared.download as _download
+import openpi.shared.nnx_utils as nnx_utils
 import openpi.shared.normalize as _normalize
 import openpi.training.droid_rlds_dataset as droid_rlds_dataset
 import openpi.training.misc.polaris_config as polaris_config
@@ -90,6 +91,9 @@ class DataConfig:
 
     # If true, will use the LeRobot dataset task to define the prompt.
     prompt_from_task: bool = False
+
+    # Optional episode subset for local LeRobot fine-tuning runs.
+    episodes: Sequence[int] | None = None
 
     # Only used for RLDS data loader (ie currently only used for DROID).
     rlds_data_dir: str | None = None
@@ -591,6 +595,15 @@ class TrainConfig:
             raise ValueError("Cannot resume and overwrite at the same time.")
 
 
+def _pi05_action_adaptation_freeze_filter() -> Filter:
+    """Freeze everything except the action expert LoRA and action interface layers."""
+    trainable_paths = nnx.Any(
+        nnx_utils.PathRegex(r".*llm.*_1.*lora.*"),
+        nnx_utils.PathRegex(r"(action_in_proj|action_out_proj|time_mlp_in|time_mlp_out)/.*"),
+    )
+    return nnx.Not(trainable_paths)
+
+
 # Use `get_config` if you need to get a config by name in your code.
 _CONFIGS = [
     #
@@ -974,6 +987,141 @@ _CONFIGS = [
             "action_horizon": ur5_policy.UR5_ACTION_HORIZON,
             "control_hz": ur5_policy.UR5_CONTROL_HZ,
         },
+    ),
+    TrainConfig(
+        name="pi05_ur5_smoke",
+        model=pi0_config.Pi0Config(
+            pi05=True,
+            action_horizon=10,
+            paligemma_variant="gemma_2b_lora",
+            action_expert_variant="gemma_300m_lora",
+        ),
+        data=LeRobotLiberoDataConfig(
+            repo_id="train_records",
+            base_config=DataConfig(prompt_from_task=True),
+            # UR5e joint targets are absolute; keep the gripper absolute.
+            extra_delta_transform=True,
+        ),
+        weight_loader=weight_loaders.CheckpointWeightLoader(
+            "/cpfs01/luck_workspace/cache/openpi/openpi-assets/checkpoints/pi05_base/params"
+        ),
+        freeze_filter=pi0_config.Pi0Config(
+            pi05=True,
+            action_horizon=10,
+            paligemma_variant="gemma_2b_lora",
+            action_expert_variant="gemma_300m_lora",
+        ).get_freeze_filter(),
+        batch_size=1,
+        num_workers=0,
+        num_train_steps=2,
+        log_interval=1,
+        save_interval=1,
+        keep_period=None,
+        ema_decay=None,
+        wandb_enabled=False,
+        assets_base_dir="/data/disk1/pi_sft/openpi_smoke/assets",
+        checkpoint_base_dir="/data/disk1/pi_sft/openpi_smoke/checkpoints",
+    ),
+    TrainConfig(
+        name="pi05_ur5_adapt",
+        model=pi0_config.Pi0Config(
+            pi05=True,
+            action_horizon=10,
+            # Preserve the base vision-language model and adapt only the action expert.
+            action_expert_variant="gemma_300m_lora",
+        ),
+        data=LeRobotLiberoDataConfig(
+            repo_id="train_records",
+            base_config=DataConfig(prompt_from_task=True),
+            # UR5e joint targets are absolute; keep the gripper absolute.
+            extra_delta_transform=True,
+        ),
+        weight_loader=weight_loaders.CheckpointWeightLoader(
+            "/cpfs01/luck_workspace/cache/openpi/openpi-assets/checkpoints/pi05_base/params"
+        ),
+        freeze_filter=_pi05_action_adaptation_freeze_filter(),
+        batch_size=32,
+        num_train_steps=10_000,
+        log_interval=50,
+        save_interval=2_500,
+        keep_period=2_500,
+        ema_decay=None,
+        wandb_enabled=False,
+        assets_base_dir="/data/disk1/pi_sft/openpi_finetune/assets",
+        checkpoint_base_dir="/data/disk1/pi_sft/openpi_finetune/checkpoints",
+    ),
+    TrainConfig(
+        name="pi05_ur5_task0_2k",
+        model=pi0_config.Pi0Config(
+            pi05=True,
+            action_horizon=10,
+            action_expert_variant="gemma_300m_lora",
+        ),
+        data=LeRobotLiberoDataConfig(
+            repo_id="lerobot_20hz",
+            base_config=DataConfig(
+                prompt_from_task=True,
+                episodes=tuple(range(12)),
+            ),
+            extra_delta_transform=True,
+        ),
+        weight_loader=weight_loaders.CheckpointWeightLoader(
+            "/cpfs01/luck_workspace/cache/openpi/openpi-assets/checkpoints/pi05_base/params"
+        ),
+        freeze_filter=_pi05_action_adaptation_freeze_filter(),
+        batch_size=16,
+        fsdp_devices=2,
+        num_workers=2,
+        num_train_steps=2_000,
+        lr_schedule=_optimizer.CosineDecaySchedule(
+            warmup_steps=200,
+            peak_lr=5e-5,
+            decay_steps=2_000,
+            decay_lr=5e-6,
+        ),
+        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
+        log_interval=25,
+        save_interval=500,
+        keep_period=500,
+        ema_decay=None,
+        wandb_enabled=False,
+        assets_base_dir="/data/disk1/pi_sft/openpi_task0_2k/assets",
+        checkpoint_base_dir="/data/disk1/pi_sft/openpi_task0_2k/checkpoints",
+    ),
+    TrainConfig(
+        name="pi05_ur5_all_5k",
+        model=pi0_config.Pi0Config(
+            pi05=True,
+            action_horizon=10,
+            action_expert_variant="gemma_300m_lora",
+        ),
+        data=LeRobotLiberoDataConfig(
+            repo_id="lerobot_20hz",
+            base_config=DataConfig(prompt_from_task=True),
+            extra_delta_transform=True,
+        ),
+        weight_loader=weight_loaders.CheckpointWeightLoader(
+            "/cpfs01/luck_workspace/cache/openpi/openpi-assets/checkpoints/pi05_base/params"
+        ),
+        freeze_filter=_pi05_action_adaptation_freeze_filter(),
+        batch_size=32,
+        fsdp_devices=2,
+        num_workers=2,
+        num_train_steps=5_000,
+        lr_schedule=_optimizer.CosineDecaySchedule(
+            warmup_steps=500,
+            peak_lr=5e-5,
+            decay_steps=5_000,
+            decay_lr=5e-6,
+        ),
+        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
+        log_interval=50,
+        save_interval=1_000,
+        keep_period=1_000,
+        ema_decay=None,
+        wandb_enabled=False,
+        assets_base_dir="/data/disk1/pi_sft/openpi_all_5k/assets",
+        checkpoint_base_dir="/data/disk1/pi_sft/openpi_all_5k/checkpoints",
     ),
     TrainConfig(
         # Deployment-only config matching the locally fine-tuned all-task checkpoint.

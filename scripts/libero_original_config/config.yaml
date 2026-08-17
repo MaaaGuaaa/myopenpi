@@ -1,0 +1,5 @@
+assets: /cpfs01/zsy_workspace/hyz_workspace/openpi/third_party/libero/libero/libero/assets
+bddl_files: /cpfs01/zsy_workspace/hyz_workspace/openpi/third_party/libero/libero/libero/bddl_files
+benchmark_root: /cpfs01/zsy_workspace/hyz_workspace/openpi/third_party/libero/libero/libero
+datasets: /cpfs01/zsy_workspace/hyz_workspace/openpi/third_party/libero/libero
+init_states: /cpfs01/zsy_workspace/hyz_workspace/openpi/third_party/libero/libero/libero/init_files

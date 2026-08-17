@@ -58,7 +58,10 @@ class WebsocketPolicyServer:
                 obs = msgpack_numpy.unpackb(await websocket.recv())
 
                 infer_time = time.monotonic()
-                action = self._policy.infer(obs)
+                # Keep the asyncio event loop responsive while JAX performs
+                # compilation or a long inference step. Otherwise the
+                # websocket keepalive can time out during the first request.
+                action = await asyncio.to_thread(self._policy.infer, obs)
                 infer_time = time.monotonic() - infer_time
 
                 action["server_timing"] = {
